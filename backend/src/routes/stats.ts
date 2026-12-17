@@ -18,6 +18,27 @@ import {
   type CourseRound,
   type RoundEntry,
 } from "../lib/roundStats.js";
+import { currentRatings, roundPerformances, type Score } from "../lib/ratings.js";
+
+// Every scored entry of every finalized round — the input to the ratings.
+// Small (a few thousand rows for years of a weekly league) and fitted in
+// memory on each request; nothing is stored, so nothing can go stale.
+async function loadScores(): Promise<Score[]> {
+  const rows = await db
+    .select({
+      roundId: rounds.id,
+      date: rounds.date,
+      playerId: roundEntries.playerId,
+      score: roundEntries.score,
+    })
+    .from(roundEntries)
+    .innerJoin(rounds, eq(rounds.id, roundEntries.roundId))
+    .where(and(eq(rounds.status, "finalized"), isNotNull(roundEntries.score)));
+  return rows.map((r) => ({ ...r, score: r.score! }));
+}
+
+// Today in UTC. A rating "as of" a few hours off either way is the same number.
+const today = () => new Date().toISOString().slice(0, 10);
 
 // Public read routes, mounted at /stats. Aggregates over finalized rounds
 // for the Stats page visualizations.
@@ -193,9 +214,21 @@ statsRouter.get("/player/:id", async (req, res) => {
     roundsAvailable = row?.n ?? 0;
   }
 
+  const ratings = currentRatings(await loadScores(), today());
+  const mineRating = ratings.find((r) => r.playerId === id);
+  const rating = mineRating
+    ? {
+        rating: mineRating.rating,
+        rounds: mineRating.rounds,
+        rank: mineRating.rank,
+        of: ratings.filter((r) => r.rank !== null).length,
+      }
+    : null;
+
   res.json({
     player,
     current: current ?? null,
+    rating,
     context: { roundsAvailable },
     rounds: rows.reverse(), // newest first — the order the page reads in
   });
@@ -278,9 +311,18 @@ statsRouter.get("/round/:id", async (req, res) => {
   const cut = topRows.findIndex((r) => r.roundId === id);
   const history = cut === -1 ? [] : topRows.slice(0, cut + 1).map((r) => r.playerId);
 
+  const names = new Map(entries.map((e) => [e.playerId, e.name]));
+  const perf = roundPerformances(
+    id,
+    round.date,
+    entries.filter((e) => e.score !== null).map((e) => ({ playerId: e.playerId, score: e.score! })),
+    await loadScores()
+  );
+
   res.json({
     round,
     field: fieldStats(entries),
+    performances: perf && perf.map((p) => ({ ...p, name: names.get(p.playerId)! })),
     difficulty,
     tags: tagStory(entries),
     topTag: topTag(entries, history),

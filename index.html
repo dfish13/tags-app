@@ -1286,6 +1286,16 @@
       <div id="adminRoundsList"><div class="empty">Loading…</div></div>
     </details>
 
+    <!-- Courses: merge spellings of one course. Shown when signed IN. -->
+    <details class="card" id="coursesCard" style="display:none">
+      <summary><span>Courses (<span id="coursesCount">0</span>)</span></summary>
+      <p class="hint">Every course name a round has used. Round stats only compare
+        rounds with the same name, so if one course has been entered several ways
+        (“WEDNESDAY Oak Ridge @5”), rename the stray spellings to the right name
+        to merge them. Calendar dates with that name follow too.</p>
+      <div id="adminCoursesList"><div class="empty">Loading…</div></div>
+    </details>
+
     <!-- Calendar: edited on its own page (the controls appear there while
          signed in); this is the signpost so nobody hunts for it here. -->
     <details class="card" id="calendarAdminCard" style="display:none">
@@ -2959,7 +2969,7 @@ async function refreshAdminAuth() {
   // Everything on this page except the sign-in card is admin-only, so they all
   // move together. Listed rather than folded into one container because their
   // order on the page is deliberate and a wrapper would fight the card spacing.
-  const signedIn = ['liveAdminCard', 'rosterCard', 'roundsCard', 'calendarAdminCard', 'bannerCard', 'importCard', 'sessionCard'];
+  const signedIn = ['liveAdminCard', 'rosterCard', 'roundsCard', 'coursesCard', 'calendarAdminCard', 'bannerCard', 'importCard', 'sessionCard'];
   document.getElementById('authCard').style.display = adminEmail ? 'none' : '';
   for (const id of signedIn) {
     document.getElementById(id).style.display = adminEmail ? '' : 'none';
@@ -4870,6 +4880,8 @@ async function loadResultsPage(id) {
   statsBox.innerHTML = stats ? roundStatsHtml(stats)
     : '<div class="hint">Could not load this round\'s stats.</div>';
 
+  // Each player against their rating going in, where they had one.
+  const vsRating = new Map(((stats && stats.performances) || []).map(p => [p.playerId, p.vsExpected]));
   // Finish order is tag order: the redistribution already broke the ties.
   const rows = round.entries.slice().sort((a, b) =>
     (a.assignedNumber ?? 1e9) - (b.assignedNumber ?? 1e9));
@@ -4883,7 +4895,8 @@ async function loadResultsPage(id) {
         <div class="tag-out${ringClass(e.assignedNumber)}">#${e.assignedNumber ?? '—'}</div>
         <div style="flex:1">
           <div class="name">${esc(e.playerName)} ${e.score == null ? '<span class="tie-flag">DNF</span>' : ''}</div>
-          <div class="meta">${e.score == null ? 'No score' : 'Score ' + e.score} · brought #${e.incomingNumber ?? '—'}${delta}</div>
+          <div class="meta">${e.score == null ? 'No score' : 'Score ' + e.score} · brought #${e.incomingNumber ?? '—'}${delta}${
+            vsRating.has(e.playerId) ? ' · ' + fmtDiff(vsRating.get(e.playerId)) + ' vs rating' : ''}</div>
         </div>
       </div>`;
   }).join('');
@@ -4972,6 +4985,19 @@ function roundStatsHtml(s) {
   if (t.upset) {
     const u = t.upset;
     lines.push(`<b>Upset:</b> #${u.winner.incoming} ${esc(u.winner.name)} beat #${u.loser.incoming} ${esc(u.loser.name)} by ${plural(u.strokes, 'stroke')}`);
+  }
+  // Against each player's rating going in. Only worth a line when it's at
+  // least a stroke: smaller is a normal day.
+  const perf = s.performances;
+  if (perf && perf.length) {
+    const best = perf[0], worst = perf[perf.length - 1];
+    const strokes = x => plural(Math.abs(x), 'stroke');
+    if (best.vsExpected <= -1) {
+      lines.push(`<b>Best day:</b> ${esc(best.name)}, ${strokes(best.vsExpected)} better than their rating`);
+    }
+    if (worst.vsExpected >= 1 && worst !== best) {
+      lines.push(`<b>Rough day:</b> ${esc(worst.name)}, ${strokes(worst.vsExpected)} worse than their rating`);
+    }
   }
   if (f.dnfs) lines.push(plural(f.dnfs, 'DNF'));
 
@@ -5112,10 +5138,15 @@ function renderPlayerTiles() {
     ? Math.round(ranked.reduce((a, r) => a + r.percentile, 0) / ranked.length)
     : null;
 
-  const withDiff = rs.filter(r => r.diff !== null);
-  const avgDiff = withDiff.length
-    ? withDiff.reduce((a, r) => a + r.diff, 0) / withDiff.length
-    : null;
+  // The rating replaces the old "vs field" tile: it is the same question —
+  // strokes better or worse than the others — but adjusted for who they
+  // played and how hard each round played, and weighted toward recent form.
+  // The raw per-round "vs field" stays in the table below.
+  const rt = playerData.rating;
+  const ratingNote = !rt ? 'no scored rounds'
+    : rt.rank != null ? ord(rt.rank) + ' of ' + rt.of + ' in the league'
+    : rt.rounds < 3 ? 'unranked until 3 rounds'
+    : 'unranked — no round this year';
 
   el.innerHTML =
     tileHtml('Best tag', best ? '#' + best.assignedTag : '—',
@@ -5123,11 +5154,9 @@ function renderPlayerTiles() {
     tileHtml('Rounds', rs.length, 'of ' + playerData.context.roundsAvailable) +
     tileHtml('Avg finish', avgPct === null ? '—' : ord(avgPct) + ' pct',
              avgPct === null ? 'no ranked rounds' : sampleNote(ranked.length)) +
-    tileHtml('vs field',
-             avgDiff === null
-               ? '—'
-               : `<span class="delta ${avgDiff < 0 ? 'up' : 'down'}">${fmtDiff(avgDiff)}</span>`,
-             avgDiff === null ? 'no scored rounds' : sampleNote(withDiff.length));
+    tileHtml('Rating',
+             !rt ? '—' : `<span class="delta ${rt.rating < 0 ? 'up' : 'down'}">${fmtDiff(rt.rating)}</span>`,
+             ratingNote);
 }
 
 // Signed to one decimal. Negative is good here — under the field average.
@@ -5816,6 +5845,7 @@ async function loadAdminRounds() {
     adminRounds = await res.json();
     document.getElementById('roundsCount').textContent = adminRounds.length;
     renderAdminRounds();
+    renderAdminCourses();
   } catch (e) {
     el.innerHTML = '<div class="empty">Could not load rounds (' + esc(e.message) + ').</div>';
   }
@@ -5975,6 +6005,85 @@ async function deleteRound(id) {
 // Standings too: they're derived from every finalized round in date order, so
 // editing a date or deleting a round can move holders who have nothing to do
 // with the round being edited. Guarded because the card only exists on #/home.
+// ── Admin: courses ──
+// The exact names rounds use, most-played first. Exact, not normalised like
+// the typeahead: the point is to SEE every spelling, including the ones that
+// differ only in case or spacing, since each is a separate rename.
+let adminCourses = [];      // [{ name, count }]
+let courseEditIdx = null;   // index into adminCourses of the open rename panel
+
+function renderAdminCourses() {
+  const el = document.getElementById('adminCoursesList');
+  const counts = new Map();
+  for (const r of adminRounds) {
+    if (!r.course) continue;
+    counts.set(r.course, (counts.get(r.course) || 0) + 1);
+  }
+  adminCourses = [...counts].map(([name, count]) => ({ name, count }))
+    .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+  document.getElementById('coursesCount').textContent = adminCourses.length;
+  if (courseEditIdx != null && !adminCourses[courseEditIdx]) courseEditIdx = null;
+  if (!adminCourses.length) { el.innerHTML = '<div class="empty">No courses yet.</div>'; return; }
+  el.innerHTML = adminCourses.map((c, i) => {
+    const meta = c.count + ' round' + (c.count === 1 ? '' : 's');
+    if (courseEditIdx !== i) {
+      return `
+      <div class="row">
+        <div style="flex:1"><div class="name">${esc(c.name)}</div><div class="meta">${meta}</div></div>
+        <button class="linkbtn" onclick="openCourseEdit(${i})">Rename</button>
+      </div>`;
+    }
+    // The other names as suggestions: merging is renaming to one of them.
+    const others = adminCourses.filter((_, j) => j !== i)
+      .map(o => `<option value="${esc(o.name)}"></option>`).join('');
+    return `
+      <div class="row-edit">
+        <div class="row" style="border:none;padding-bottom:4px">
+          <div style="flex:1"><div class="name">${esc(c.name)}</div><div class="meta">${meta}</div></div>
+        </div>
+        <label for="course-to">Rename to</label>
+        <input type="text" id="course-to" autocomplete="off" list="course-to-list" maxlength="100" value="${esc(c.name)}">
+        <datalist id="course-to-list">${others}</datalist>
+        <p class="hint">Pick an existing name to merge into it, or type a new one.</p>
+        <div style="display:flex;gap:8px;margin-top:10px">
+          <button class="btn" style="margin:0" onclick="saveCourseEdit(${i})">Rename</button>
+          <button class="btn secondary" style="margin:0" onclick="closeCourseEdit()">Cancel</button>
+        </div>
+        <div id="course-msg" class="hint" style="display:none"></div>
+      </div>`;
+  }).join('');
+}
+
+function openCourseEdit(i) { courseEditIdx = i; renderAdminCourses(); }
+function closeCourseEdit() { courseEditIdx = null; renderAdminCourses(); }
+
+async function saveCourseEdit(i) {
+  const c = adminCourses[i];
+  if (!c) return;
+  const to = document.getElementById('course-to').value.trim();
+  const msg = document.getElementById('course-msg');
+  const say = (t) => { msg.textContent = t; msg.style.display = ''; };
+  if (!to) { say('A name is required.'); return; }
+  if (to === c.name) { closeCourseEdit(); return; }
+  const merging = adminCourses.find(o => o.name === to);
+  const what = c.count + ' round' + (c.count === 1 ? '' : 's');
+  if (!confirm(merging
+      ? `Merge “${c.name}” into “${to}”? Its ${what} will be renamed, and ${to} will have ${c.count + merging.count}.`
+      : `Rename “${c.name}” to “${to}” on ${what}?`)) return;
+  try {
+    await postAdmin('/admin/courses/rename', { from: c.name, to });
+    courseEditIdx = null;
+    await afterRoundChange();
+  } catch (e) {
+    if (String(e.message).includes('Failed to fetch')) {
+      say('Sign-in required — redirecting…');
+      setTimeout(adminSignIn, 800);
+    } else {
+      say(e.message);
+    }
+  }
+}
+
 async function afterRoundChange() {
   await loadAdminRounds();
   setCoursesFrom(adminRounds);

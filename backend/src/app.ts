@@ -7,6 +7,7 @@ import { standingsRouter } from "./routes/standings.js";
 import { statsRouter } from "./routes/stats.js";
 import { calendarRouter, calendarAdminRouter } from "./routes/calendar.js";
 import { bannerRouter, bannerAdminRouter } from "./routes/banner.js";
+import { coursesAdminRouter } from "./routes/courses.js";
 import { roundCodeRequired } from "./config.js";
 
 // Builds the Express app without binding a port, so tests can drive it in
@@ -102,6 +103,7 @@ export function createApp() {
   admin.use("/rounds", roundsAdminRouter);
   admin.use("/calendar", calendarAdminRouter);
   admin.use("/banner", bannerAdminRouter);
+  admin.use("/courses", coursesAdminRouter);
   api.use("/admin", admin);
 
   app.use("/api", api);
