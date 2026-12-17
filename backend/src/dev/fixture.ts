@@ -61,11 +61,13 @@ const ROSTER = [
 // five and Home defaults to "This month", earlier in a month there are fewer
 // and it defaults to the five most recent. Both are real states of the app.
 //
-// Four of the rounds are at Marrow Hill, sharing most of their players, so
-// each of them has the three other rounds and four regulars that round stats
-// need before they'll say whether the course played harder or easier than
-// usual. Every other course has one round, which is the "too few rounds"
-// state.
+// Four of the rounds are at Marrow Hill, sharing most of their players —
+// enough history (three other rounds, four regulars) for round stats to say
+// whether the course played harder or easier than usual. One of the four is
+// entered as "WEDNESDAY Marrow Hill @5", the kind of drift free-text course
+// names pick up: until an admin merges it under Admin → Courses, Marrow Hill
+// has three rounds and NO verdicts, and merging it makes them appear. Every
+// other course has one round, which is the "too few rounds" state.
 const HISTORY = [
   {
     daysAgo: 180,
@@ -162,7 +164,7 @@ const HISTORY = [
   },
   {
     daysAgo: 2,
-    course: "Marrow Hill",
+    course: "WEDNESDAY Marrow Hill @5",
     play: [
       [0, 50], [3, 51], [12, 55], [6, 57], [10, 58], [2, 62],
     ] as [number, number | null][],

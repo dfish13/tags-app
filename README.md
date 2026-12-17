@@ -15,7 +15,8 @@ past rounds.
 - **New players mid-round** — an admin adding someone who isn't on the roster yet can create them and add them to the round in one step, after being shown every roster player who might already be them.
 - **Finalize** — computes tag assignments, snapshots them, and updates standings.
 - **Export/import** — run a round with no admin present, then hand it to an admin to review and finalize.
-- **Round report** — every finalized round has its own page (`#/results/<id>`), linked from Home's round history and from each player's round-by-round table. It shows how hard the course played compared with its other rounds there, the winning margin, what happened to tag #1, whether the tags held seed, and the biggest climb, drop and upset.
+- **Round report** — every finalized round has its own page (`#/results/<id>`), linked from Home's round history and from each player's round-by-round table. It shows how hard the course played compared with its other rounds there, the winning margin, what happened to tag #1, whether the tags held seed, the biggest climb, drop and upset, and who beat their rating by the most.
+- **Player ratings** — strokes better or worse than an average league player, adjusted for who you played and how hard each round played, weighted toward recent form. Shown on each player's page with their place in the league.
 - **Calendar** — public list of upcoming rounds (date, time, course, notes). Admins add and edit dates right on the page, and **start the day's round from its entry**; once it's live, everyone gets a Join button there.
 - **Site banner** — one optional announcement above every page (course closed, tournament sign-up), with an optional link and show-from/until dates. Admin-set.
 - **Live rounds** — an admin opens a round; players at the course check themselves in and enter their own scores from their own phones. Optionally gated by a four-letter join code (`REQUIRE_ROUND_CODE`).
@@ -371,6 +372,13 @@ duplicate roster entry splits a player's.
 Typing something genuinely new is still fine: the field accepts anything, and
 the new name simply joins the list once that round exists.
 
+Drift the typeahead can't catch — "WEDNESDAY Oak Ridge @5" for "Oak Ridge" —
+is fixed under **Admin → Courses**, which lists every exact name with its
+round count and renames one name to another everywhere it's used (rounds and
+calendar dates). Renaming to an existing name is how two are merged. Exact
+match only, so a rename can't swallow a different course that merely looks
+similar.
+
 If a course ever needs data of its own — holes, par, location, per-course
 scoring on the Stats page — that is the point to promote it to a real table
 with a foreign key from `rounds`. Until then the derived list carries no schema
@@ -386,6 +394,26 @@ raw field average would mostly measure who showed up. "Other rounds" are
 matched on the same normalised course name the typeahead uses, before and
 after this one, and there is no verdict until the course has 3 other rounds
 and 4 of today's players have played it before.
+
+### Player ratings
+
+`backend/src/lib/ratings.ts`. Every score is modelled as *the round's level +
+the player's skill*: the round's level absorbs the course, the conditions and
+the tees, so a player is measured against the people they actually played
+with, on that day. Fitted on every finalized round, weighted by recency (a
+round counts half as much every 180 days), and centred so an average current
+player is 0. Negative is better: −3.0 is three strokes a round better than
+average.
+
+The shown rating is pulled toward 0 by one pretend average round, so a
+newcomer's one great round moves them halfway, not all the way, and someone
+whose rounds are all old fades back toward average. That pull is applied after
+the fit, not inside it — inside, it leaked onto everyone the player had played
+with. Ranked: 3+ scored rounds and a round in the last year.
+
+A round's "vs rating" compares each player with a fit on rounds *before* that
+round, against that day's field, so the numbers across one round sum to about
+zero.
 
 ### Course art
 
