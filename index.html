@@ -404,11 +404,16 @@
     border: 1.5px solid var(--primary-ink); border-radius: 10px;
     padding: 10px 12px 12px; margin-bottom: 10px; background: var(--panel);
   }
-  /* Expanded round-history detail */
-  .hist-detail {
-    padding: 6px 4px 10px 4px; margin-bottom: 6px;
-    border-bottom: 1px solid var(--line);
-  }
+  /* Round report (#/results/<id>) */
+  .results-nav { display: flex; justify-content: space-between; margin: -4px 0 6px; }
+  .results-nav:empty { display: none; }
+  .results-nav .linkbtn[hidden] { display: inline; visibility: hidden; }
+  #resultsStats .round-tiles { margin: 14px 0 10px; }
+  #resultsStats .tile { min-width: 0; }
+  #resultsStats .tile .v { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .round-story { font-size: 14px; line-height: 1.6; margin: 0 2px; }
+  .round-story b { font-weight: 700; }
+  .round-story .in { color: var(--muted); }
 
   .checks { display: flex; gap: 18px; margin-top: 12px; }
   .checks label {
@@ -794,6 +799,7 @@
   .tile .n { font-size: 11px; color: var(--muted); }
   /* The in -> out column, the one that reads as a story. */
   .stats-table td .in { color: var(--muted); font-weight: 400; }
+  .stats-table td a { color: var(--primary-ink); }
   .stats-table .dnf { color: var(--muted); font-weight: 400; }
   /* A tag that changed between rounds: expected in this league (untracked
      tags matches), so it's annotated rather than left looking like a bug. */
@@ -1424,6 +1430,20 @@
       <div class="stats-table-wrap" id="playerRounds"></div>
     </div>
   </section>
+
+  <!-- ROUND REPORT (#/results/<id>) — one finalized round: how it played, the
+       tag story, and the full results. -->
+  <section id="view-results" style="display:none">
+    <div class="card">
+      <div class="results-nav" id="resultsNav"></div>
+      <div id="resultsHead"><div class="empty">Loading…</div></div>
+      <div id="resultsStats"></div>
+    </div>
+    <div class="card" id="resultsListCard" style="display:none">
+      <h2>Results</h2>
+      <div id="resultsList"></div>
+    </div>
+  </section>
 </main>
 
 <script>
@@ -1604,12 +1624,12 @@ document.addEventListener('keydown', (e) => {
 // ─── Routing ──────────────────────────────────────────────
 // Top-level views via hash routes: #/ = League Home, #/round = the round
 // workflow, #/join = join a live one, #/admin = roster admin, #/stats = stats,
-// #/player/<id> = one player's record.
+// #/player/<id> = one player's record, #/results/<id> = one round's report.
 //
 // The round's step is in the hash too (#/round/setup, #/round/scores) rather
 // than in a variable, so Back goes back a step instead of leaving the round,
 // and a reload lands where you were rather than always on Setup.
-let route = 'home';    // 'home' | 'round' | 'join' | 'admin' | 'stats' | 'player'
+let route = 'home';    // 'home' | 'round' | 'join' | 'admin' | 'stats' | 'player' | 'results'
 let step = 'setup';    // active round step when route === 'round'
 
 // A code carried in the link — '#/join/ABCD'. An admin shares that URL instead
@@ -1625,8 +1645,9 @@ let pendingJoinCode = null;
 let autoJoinTried = false;
 
 const STEPS = ['setup', 'scores'];
-const ALL_SECTIONS = ['home','choose','setup','scores','admin','stats','player','calendar'];
+const ALL_SECTIONS = ['home','choose','setup','scores','admin','stats','player','calendar','results'];
 let playerPageId = null;  // the player whose page is open, when route === 'player'
+let resultsPageId = null; // the round whose report is open, when route === 'results'
 
 function showSection(id) {
   for (const s of ALL_SECTIONS) {
@@ -1661,6 +1682,13 @@ function router() {
     if (Number.isInteger(id) && id > 0) { route = 'player'; playerPageId = id; }
     else route = 'home';
   }
+  // Not '#/rounds/<id>': that starts with '#/round' and would be caught by
+  // the round wizard's branch at the top.
+  else if (h.startsWith('#/results/')) {
+    const id = Number(h.slice('#/results/'.length).split('?')[0]);
+    if (Number.isInteger(id) && id > 0) { route = 'results'; resultsPageId = id; }
+    else route = 'home';
+  }
   else route = 'home';
 
   // '#/round/scores' → step 'scores'. A bare '#/round' means the step we were
@@ -1683,7 +1711,7 @@ function router() {
   // The room it leaves on the line is what the live note beside it uses.
   // 'player' starts generic and is rewritten with the name once it loads —
   // the id in the hash isn't something to show anyone.
-  const subs = { home:'Home', round:roundLabel(), join:'Join a round', admin:'Admin', stats:'Tag history', player:'Player', calendar:'Calendar' };
+  const subs = { home:'Home', round:roundLabel(), join:'Join a round', admin:'Admin', stats:'Tag history', player:'Player', calendar:'Calendar', results:'Round' };
   document.getElementById('phaseSub').textContent = subs[route];
   applyLiveChrome();  // after the line above: it rewrites the element's content
 
@@ -1703,6 +1731,9 @@ function router() {
   } else if (route === 'player') {
     showSection('player');
     loadPlayerPage(playerPageId);
+  } else if (route === 'results') {
+    showSection('results');
+    loadResultsPage(resultsPageId);
   } else if (route === 'admin') {
     showSection('admin');
     refreshAdminAuth();
@@ -4245,9 +4276,9 @@ function mergeLiveRound(round) {
 // "you're in a live round" card up until somebody thought to tap Leave, which
 // nobody ever did.
 //
-// The payoff isn't lost: the round is opened in History on the way past, so
-// the first thing on screen is still the tag you just won. Home itself goes
-// quiet — no live card, no leftover notice.
+// The payoff isn't lost: the device lands on the round's report page, so the
+// first thing on screen is still the tag you just won. Home itself goes quiet
+// — no live card, no leftover notice — and is one Back away.
 function applyFinalizedRound(round) {
   stopLivePolling();
   // A finalized round takes no further score writes, so anything queued is
@@ -4256,15 +4287,16 @@ function applyFinalizedRound(round) {
   // Home paints from `liveRounds` before loadLiveRounds() can refresh it, so
   // drop the round here or the card flashes back for one frame.
   liveRounds = liveRounds.filter(r => r.id !== round.id);
-  // Read by renderHistory() during the router() run inside leaveLiveRound().
-  // The month picker is cleared too: this round is today's, and a month chosen
-  // earlier would filter it straight back out.
+  // The month picker is cleared: this round is today's, and a month chosen
+  // earlier would filter it out of Home's history when they go back there.
   historyMonth = null;
-  historyOpenId = round.id;
   // No notice: a notice keeps renderLiveCard() painting a card, and the whole
   // point is that Home has nothing at the top once the round is over. The
-  // round's own results, open in History right below, say it better anyway.
+  // round's report says it better anyway.
   leaveLiveRound(true);
+  // After the leave, which puts Home under it in history: Back from the
+  // report goes Home, not into a round that no longer exists.
+  location.hash = '#/results/' + round.id;
 }
 
 // Finalize a live round. Admin-only (it redistributes tags and clears the
@@ -4690,7 +4722,8 @@ function unpinMe() {
   renderStandings();
 }
 
-// League Home: history of finalized rounds. Tap one to expand its assignments.
+// League Home: history of finalized rounds. Each row links to that round's
+// report page (#/results/<id>), which has the room the stats need.
 //
 // The list is windowed. A league that has run for a few seasons otherwise
 // pushes everything below it off the page, and the rounds people actually want
@@ -4700,7 +4733,6 @@ function unpinMe() {
 // outright — every older round is a month away in the picker.
 const HISTORY_MIN = 5;
 
-let historyOpenId = null;
 let historyRounds = [];   // finalized rounds, newest first — what renders
 let historyMonth = null;  // null = the default window, else a chosen 'YYYY-MM'
 
@@ -4749,15 +4781,12 @@ function renderHistory() {
     : defaultHistoryWindow();
   el.innerHTML = shown.map(r => {
     const label = `${fmtDate(r.date)}${r.course ? ' · ' + esc(r.course) : ''} · ${r.playerCount} player${r.playerCount===1?'':'s'}`;
-    const detail = historyOpenId === r.id ? `<div id="history-detail-${r.id}" class="hist-detail"><div class="hint">Loading…</div></div>` : '';
     return `
-        <div class="row selectable" onclick="toggleHistory(${r.id})" style="justify-content:space-between">
+        <div class="row selectable" onclick="location.hash='#/results/${r.id}'" style="justify-content:space-between">
           <div class="name">${label}</div>
-          <div class="meta">${historyOpenId === r.id ? '▲' : '▼'}</div>
-        </div>${detail}`;
+          <button class="hist" title="Round report" onclick="event.stopPropagation(); location.hash='#/results/${r.id}'">›</button>
+        </div>`;
   }).join('');
-  // No-op when the open round isn't in this window; the box just isn't there.
-  if (historyOpenId != null) loadHistoryDetail(historyOpenId);
 }
 
 // The month picker. Months come out of an already date-sorted list, so they
@@ -4780,32 +4809,174 @@ function setHistoryMonth(m) {
   renderHistory();
 }
 
-function toggleHistory(id) {
-  historyOpenId = (historyOpenId === id) ? null : id;
-  renderHistory();
-}
+// ─── Round report: one finalized round (#/results/<id>) ────
+// The round and its stats are two requests. The stats are extra: if they fail,
+// the results list still shows, and the stats card says it couldn't load.
+async function loadResultsPage(id) {
+  const head = document.getElementById('resultsHead');
+  const statsBox = document.getElementById('resultsStats');
+  const listCard = document.getElementById('resultsListCard');
+  head.className = '';
+  head.innerHTML = '<div class="empty">Loading…</div>';
+  statsBox.innerHTML = '';
+  listCard.style.display = 'none';
+  // Cleared, not left showing the last round's neighbours: tapping one while
+  // the next page loads would skip from the wrong place.
+  document.getElementById('resultsNav').innerHTML = '';
 
-async function loadHistoryDetail(id) {
-  const box = document.getElementById('history-detail-' + id);
-  if (!box) return;
+  const statsReq = fetch(API_BASE + '/stats/round/' + id)
+    .then(r => r.ok ? r.json() : null)
+    .catch(() => null);
+  // The round list is only for Older/Newer. Extra like the stats: if it
+  // fails, the links just don't appear.
+  const listReq = fetch(API_BASE + '/rounds')
+    .then(r => r.ok ? r.json() : null)
+    .catch(() => null);
+  let round;
   try {
     const res = await fetch(API_BASE + '/rounds/' + id);
+    if (res.status === 404 || res.status === 400) {
+      head.innerHTML = '<div class="empty">No round with that link.</div>';
+      return;
+    }
     if (!res.ok) throw new Error('HTTP ' + res.status);
-    const round = await res.json();
-    // Show assignments ordered by assigned tag number.
-    const rows = round.entries.slice().sort((a,b) =>
-      (a.assignedNumber ?? 1e9) - (b.assignedNumber ?? 1e9));
-    box.innerHTML = rows.map(e => `
-      <div class="row">
+    round = await res.json();
+  } catch (e) {
+    head.innerHTML = '<div class="empty">Could not load this round (' + esc(e.message) + ').</div>';
+    return;
+  }
+  // A late answer for a round we've already navigated away from.
+  if (route !== 'results' || resultsPageId !== id) return;
+
+  const n = round.entries.length;
+  head.className = 'p-head';
+  head.innerHTML = `
+    <div style="flex:1">
+      <h2>${esc(fmtDate(round.date))}</h2>
+      <div class="meta">${round.course ? esc(round.course) + ' · ' : ''}${n} player${n === 1 ? '' : 's'}</div>
+    </div>`;
+  document.getElementById('phaseSub').textContent = round.course || fmtDateShort(round.date);
+
+  // Not finalized: tags haven't moved and scores can still change, so there is
+  // no report to give yet. Only reachable by a hand-typed link.
+  if (round.status !== 'finalized') {
+    statsBox.innerHTML = '<div class="hint">This round is still in progress.</div>';
+    return;
+  }
+
+  const [stats, all] = await Promise.all([statsReq, listReq]);
+  if (route !== 'results' || resultsPageId !== id) return;
+  renderResultsNav(id, all);
+  statsBox.innerHTML = stats ? roundStatsHtml(stats)
+    : '<div class="hint">Could not load this round\'s stats.</div>';
+
+  // Finish order is tag order: the redistribution already broke the ties.
+  const rows = round.entries.slice().sort((a, b) =>
+    (a.assignedNumber ?? 1e9) - (b.assignedNumber ?? 1e9));
+  document.getElementById('resultsList').innerHTML = rows.map(e => {
+    const moved = (e.incomingNumber != null && e.assignedNumber != null)
+      ? e.incomingNumber - e.assignedNumber : 0;
+    const delta = moved > 0 ? ` <span class="delta up">↑${moved}</span>`
+      : moved < 0 ? ` <span class="delta down">↓${-moved}</span>` : '';
+    return `
+      <div class="row selectable" onclick="location.hash='#/player/${e.playerId}'">
         <div class="tag-out${ringClass(e.assignedNumber)}">#${e.assignedNumber ?? '—'}</div>
         <div style="flex:1">
-          <div class="name">${esc(e.playerName)} ${e.score==null?'<span class="tie-flag">DNF</span>':''}</div>
-          <div class="meta">${e.score==null?'No score':'Score '+e.score} · brought #${e.incomingNumber ?? '—'}</div>
+          <div class="name">${esc(e.playerName)} ${e.score == null ? '<span class="tie-flag">DNF</span>' : ''}</div>
+          <div class="meta">${e.score == null ? 'No score' : 'Score ' + e.score} · brought #${e.incomingNumber ?? '—'}${delta}</div>
         </div>
-      </div>`).join('');
-  } catch (e) {
-    box.innerHTML = '<div class="hint">Could not load round (' + esc(e.message) + ').</div>';
+      </div>`;
+  }).join('');
+  listCard.style.display = '';
+}
+
+// Older / Newer, stepping through finalized rounds in the same order as Home's
+// history (GET /rounds is already newest first by date, then id). The links
+// REPLACE the history entry rather than push one, so paging through ten
+// rounds is still one Back to wherever you came from. A missing neighbour
+// keeps its slot, hidden, so the other link doesn't jump sides.
+function renderResultsNav(id, all) {
+  const nav = document.getElementById('resultsNav');
+  const list = (all || []).filter(r => r.status === 'finalized');
+  const i = list.findIndex(r => r.id === id);
+  if (i === -1 || list.length < 2) { nav.innerHTML = ''; return; }
+  const link = (r, older) => {
+    if (!r) return `<button class="linkbtn" hidden>${older ? '‹' : '›'}</button>`;
+    const label = esc(fmtDateShort(r.date));
+    const full = (older ? 'Older round: ' : 'Newer round: ') + fmtDate(r.date) + (r.course ? ', ' + r.course : '');
+    return `<button class="linkbtn" title="${esc(full)}" aria-label="${esc(full)}"
+      onclick="location.replace('#/results/${r.id}')">${older ? '‹ ' + label : label + ' ›'}</button>`;
+  };
+  nav.innerHTML = link(list[i + 1], true) + link(list[i - 1], false);
+}
+
+// The round report's stats: four tiles (how the course played, the win,
+// tag #1, whether the tags held seed), then the tag story lines. The server does all the arithmetic (see lib/roundStats.ts); this only
+// words it. Anything without enough data says so in the tile, not by vanishing,
+// so the layout is the same for every round.
+function roundStatsHtml(s) {
+  const tile = (k, v, n) =>
+    `<div class="tile"><div class="k">${k}</div><div class="v">${v}</div><div class="n">${n}</div></div>`;
+  const sign = x => (x > 0 ? '+' : x < 0 ? '−' : '') + Math.abs(x);
+  const plural = (n, w) => n + ' ' + w + (n === 1 ? '' : 's');
+
+  // How hard it played. "Strokes" is the median gap between each player's
+  // score and their own usual score here, so + means a harder day.
+  const d = s.difficulty;
+  let course;
+  if (!d) {
+    course = tile('Course', '—', 'No course recorded');
+  } else if (d.strokesVsUsual == null) {
+    course = tile('Course', '—', d.otherRounds < 3
+      ? 'Too few rounds here yet to compare'
+      : 'Too few regulars to compare');
+  } else {
+    const x = Math.round(d.strokesVsUsual * 10) / 10;
+    const word = Math.abs(x) < 0.5 ? 'About usual'
+      : plural(Math.abs(x), 'stroke') + (x > 0 ? ' harder' : ' easier');
+    let rank = '';
+    if (d.rank && d.rank.of >= 3) {
+      const { position: p, of } = d.rank;
+      // Counted from whichever end is nearer: "2nd easiest", not "6th hardest".
+      const e = of - p + 1;
+      rank = ' · ' + (p <= e ? (p === 1 ? '' : ord(p) + ' ') + 'hardest'
+                             : (e === 1 ? '' : ord(e) + ' ') + 'easiest') + ' of ' + of;
+    }
+    course = tile('Vs. usual', Math.abs(x) < 0.5 ? '≈ 0' : sign(x), word + rank);
   }
+
+  const f = s.field;
+  const won = f.winningScore == null ? tile('Winning', '—', 'No scores')
+    : tile('Winning', f.winningScore,
+        (f.winningMargin == null ? 'Solo round' : f.winningMargin === 0 ? 'Tied win' : 'By ' + plural(f.winningMargin, 'stroke'))
+        + (d && d.usualWinningScore != null ? ' · usually ' + d.usualWinningScore : ''));
+
+  const t1 = s.topTag;
+  const first = n => esc(String(n).split(' ')[0]);
+  const top = !t1 ? tile('Tag #1', '—', 'Not in play')
+    : tile('Tag #1', first(t1.holder.name),
+        t1.changedHands ? 'Took it from ' + esc(t1.from.name)
+          : t1.streak >= 2 ? 'Kept it · ' + t1.streak + ' in a row' : 'Kept it');
+
+  const t = s.tags;
+  const sh = t.seedHold;
+  const seedWord = sh == null ? '—' : sh >= 0.8 ? 'Held' : sh >= 0.4 ? 'Mostly' : sh >= 0 ? 'Shuffled' : 'Chaos';
+  const seed = tile('Seeding', seedWord, t.kept + ' of ' + f.players + ' kept their tag');
+
+  // The story lines. Ties for the biggest move are all named, each with their
+  // own from → to, since the same jump can start from different tags.
+  const moves = ms => ms.map(m => `${esc(m.name)} <span class="in">#${m.incoming} → #${m.assigned}</span>`).join(', ');
+  const lines = [];
+  if (t.climbers.length) lines.push(`<b>Biggest climb ↑${t.climbers[0].moved}:</b> ${moves(t.climbers)}`);
+  if (t.fallers.length) lines.push(`<b>Biggest drop ↓${-t.fallers[0].moved}:</b> ${moves(t.fallers)}`);
+  if (t.upset) {
+    const u = t.upset;
+    lines.push(`<b>Upset:</b> #${u.winner.incoming} ${esc(u.winner.name)} beat #${u.loser.incoming} ${esc(u.loser.name)} by ${plural(u.strokes, 'stroke')}`);
+  }
+  if (f.dnfs) lines.push(plural(f.dnfs, 'DNF'));
+
+  return `<div class="tiles round-tiles">${course}${won}${top}${seed}</div>`
+    + (lines.length ? `<div class="round-story">${lines.map(l => `<div>${l}</div>`).join('')}</div>` : '');
 }
 
 // Format a YYYY-MM-DD date string for display (avoids TZ shifts from Date()).
@@ -4977,7 +5148,7 @@ function renderPlayerRounds() {
   rs.forEach((r, i) => {
     const dnf = r.score === null;
     body.push(`<tr>
-      <td>${esc(fmtDateShort(r.date))}</td>
+      <td><a href="#/results/${r.roundId}">${esc(fmtDateShort(r.date))}</a></td>
       <td>${esc(r.course || '—')}</td>
       <td><span class="in">${r.incomingTag}</span> → ${r.assignedTag === null ? '—' : r.assignedTag}</td>
       <td${dnf ? ' class="dnf"' : ''}>${dnf ? 'DNF' : r.score}</td>

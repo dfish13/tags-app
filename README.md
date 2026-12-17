@@ -15,6 +15,7 @@ past rounds.
 - **New players mid-round** — an admin adding someone who isn't on the roster yet can create them and add them to the round in one step, after being shown every roster player who might already be them.
 - **Finalize** — computes tag assignments, snapshots them, and updates standings.
 - **Export/import** — run a round with no admin present, then hand it to an admin to review and finalize.
+- **Round report** — every finalized round has its own page (`#/results/<id>`), linked from Home's round history and from each player's round-by-round table. It shows how hard the course played compared with its other rounds there, the winning margin, what happened to tag #1, whether the tags held seed, and the biggest climb, drop and upset.
 - **Calendar** — public list of upcoming rounds (date, time, course, notes). Admins add and edit dates right on the page, and **start the day's round from its entry**; once it's live, everyone gets a Join button there.
 - **Site banner** — one optional announcement above every page (course closed, tournament sign-up), with an optional link and show-from/until dates. Admin-set.
 - **Live rounds** — an admin opens a round; players at the course check themselves in and enter their own scores from their own phones. Optionally gated by a four-letter join code (`REQUIRE_ROUND_CODE`).
@@ -374,6 +375,17 @@ If a course ever needs data of its own — holes, par, location, per-course
 scoring on the Stats page — that is the point to promote it to a real table
 with a foreign key from `rounds`. Until then the derived list carries no schema
 cost.
+
+### Round stats
+
+`GET /api/stats/round/:id` (finalized rounds only; the arithmetic is in
+`backend/src/lib/roundStats.ts`). "Harder or easier than usual" compares each
+player with **themselves**: their score today minus their average in the
+course's other rounds, and the round's verdict is the median of those gaps. A
+raw field average would mostly measure who showed up. "Other rounds" are
+matched on the same normalised course name the typeahead uses, before and
+after this one, and there is no verdict until the course has 3 other rounds
+and 4 of today's players have played it before.
 
 ### Course art
 

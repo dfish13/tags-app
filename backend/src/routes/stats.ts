@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { eq, and, asc, gte, inArray, sql } from "drizzle-orm";
+import { eq, and, asc, gte, inArray, isNotNull, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { db } from "../db/client.js";
 import {
@@ -9,6 +9,15 @@ import {
   players,
   tagHolders,
 } from "../db/schema.js";
+import {
+  courseKey,
+  courseDifficulty,
+  fieldStats,
+  tagStory,
+  topTag,
+  type CourseRound,
+  type RoundEntry,
+} from "../lib/roundStats.js";
 
 // Public read routes, mounted at /stats. Aggregates over finalized rounds
 // for the Stats page visualizations.
@@ -189,5 +198,91 @@ statsRouter.get("/player/:id", async (req, res) => {
     current: current ?? null,
     context: { roundsAvailable },
     rounds: rows.reverse(), // newest first — the order the page reads in
+  });
+});
+
+// ── Round stats ──────────────────────────────────────────
+//
+// How hard the course played and what the round did to the tags, for one
+// finalized round. The arithmetic lives in lib/roundStats.ts; this route only
+// gathers rows. A round that isn't finalized is a 404: its tags haven't moved
+// yet, and its scores can still change.
+statsRouter.get("/round/:id", async (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) {
+    return res.status(404).json({ error: "No such round" });
+  }
+
+  const [round] = await db
+    .select({ id: rounds.id, date: rounds.date, course: rounds.course })
+    .from(rounds)
+    .where(and(eq(rounds.id, id), eq(rounds.status, "finalized")));
+  if (!round) return res.status(404).json({ error: "No such round" });
+
+  const inTag = alias(tags, "in_tag");
+  const outTag = alias(tags, "out_tag");
+  const rows = await db
+    .select({
+      playerId: roundEntries.playerId,
+      name: players.name,
+      incoming: inTag.number,
+      assigned: outTag.number,
+      score: roundEntries.score,
+    })
+    .from(roundEntries)
+    .innerJoin(players, eq(players.id, roundEntries.playerId))
+    .innerJoin(inTag, eq(inTag.id, roundEntries.incomingTagId))
+    // Inner: every entry of a finalized round has won a tag. One that somehow
+    // hasn't has no place in a tag story, so it's left out rather than faked.
+    .innerJoin(outTag, eq(outTag.id, roundEntries.assignedTagId))
+    .where(eq(roundEntries.roundId, id));
+  const entries: RoundEntry[] = rows;
+
+  // Every finalized round's course, matched in JS on the normalised name —
+  // the same rule that dedupes the course typeahead. One small query, not a
+  // SQL re-implementation of courseKey().
+  let difficulty = null;
+  const key = courseKey(round.course);
+  if (key) {
+    const all = await db
+      .select({ id: rounds.id, course: rounds.course })
+      .from(rounds)
+      .where(eq(rounds.status, "finalized"));
+    const ids = all.filter((r) => courseKey(r.course) === key).map((r) => r.id);
+    const scores = await db
+      .select({
+        roundId: roundEntries.roundId,
+        playerId: roundEntries.playerId,
+        score: roundEntries.score,
+      })
+      .from(roundEntries)
+      .where(and(inArray(roundEntries.roundId, ids), isNotNull(roundEntries.score)));
+    const byRound = new Map<number, CourseRound>(
+      ids.map((rid) => [rid, { id: rid, scores: [] }])
+    );
+    for (const s of scores) {
+      byRound.get(s.roundId)!.scores.push({ playerId: s.playerId, score: s.score! });
+    }
+    difficulty = courseDifficulty(id, [...byRound.values()]);
+  }
+
+  // Who won #1 in each finalized round, oldest first, cut off at this round.
+  // Same (date, id) order the standings replay uses.
+  const topRows = await db
+    .select({ roundId: rounds.id, date: rounds.date, playerId: roundEntries.playerId })
+    .from(roundEntries)
+    .innerJoin(rounds, eq(rounds.id, roundEntries.roundId))
+    .innerJoin(outTag, eq(outTag.id, roundEntries.assignedTagId))
+    .where(and(eq(rounds.status, "finalized"), eq(outTag.number, 1)))
+    .orderBy(asc(rounds.date), asc(rounds.id));
+  const cut = topRows.findIndex((r) => r.roundId === id);
+  const history = cut === -1 ? [] : topRows.slice(0, cut + 1).map((r) => r.playerId);
+
+  res.json({
+    round,
+    field: fieldStats(entries),
+    difficulty,
+    tags: tagStory(entries),
+    topTag: topTag(entries, history),
   });
 });
