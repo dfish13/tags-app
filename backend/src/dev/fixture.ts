@@ -60,6 +60,12 @@ const ROSTER = [
 // month" depends on the day you load the fixture: from the 13th on there are
 // five and Home defaults to "This month", earlier in a month there are fewer
 // and it defaults to the five most recent. Both are real states of the app.
+//
+// Four of the rounds are at Marrow Hill, sharing most of their players, so
+// each of them has the three other rounds and four regulars that round stats
+// need before they'll say whether the course played harder or easier than
+// usual. Every other course has one round, which is the "too few rounds"
+// state.
 const HISTORY = [
   {
     daysAgo: 180,
@@ -81,7 +87,7 @@ const HISTORY = [
   },
   {
     daysAgo: 110,
-    course: "Anvil Creek",
+    course: "Marrow Hill",
     play: [
       [0, 52], [10, 55], [4, 56], [12, 60], [2, 63], [9, null],
     ] as [number, number | null][],
@@ -99,7 +105,7 @@ const HISTORY = [
   },
   {
     daysAgo: 40,
-    course: "Kestrel Flats",
+    course: "Marrow Hill",
     play: [
       [7, 50], [0, 52], [2, 55], [10, 57], [4, 59], [12, 64], [9, 69],
     ] as [number, number | null][],
@@ -156,7 +162,7 @@ const HISTORY = [
   },
   {
     daysAgo: 2,
-    course: "Wexford Commons",
+    course: "Marrow Hill",
     play: [
       [0, 50], [3, 51], [12, 55], [6, 57], [10, 58], [2, 62],
     ] as [number, number | null][],
