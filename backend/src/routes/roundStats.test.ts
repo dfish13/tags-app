@@ -140,3 +140,36 @@ test("an unfinalized or missing round is a 404", async () => {
   assert.equal((await api("GET", "/api/stats/round/999")).status, 404);
   assert.equal((await api("GET", "/api/stats/round/abc")).status, 404);
 });
+
+test("ratings: the player page ranks regulars, the round report compares to them", async () => {
+  const ps = await fourPlayers();
+  const usual = [50, 55, 60, 65];
+  for (let i = 0; i < 4; i++) {
+    await playRound(
+      `2026-05-0${i + 1}`,
+      "Marrow Hill",
+      ps.map((p, j) => ({ playerId: p.id, tagNumber: j + 1, score: usual[j] }))
+    );
+  }
+  // Dot (usually last by 5) shoots Cal's usual number: the best day relative
+  // to expectations. Everyone else is on their number.
+  const day = await playRound(
+    "2026-05-08",
+    "Marrow Hill",
+    ps.map((p, j) => ({ playerId: p.id, tagNumber: j + 1, score: j === 3 ? 60 : usual[j] }))
+  );
+
+  const s = await roundStats(day.id);
+  assert.equal(s.performances.length, 4);
+  assert.equal(s.performances[0].name, "Dot Iverson");
+  assert.ok(s.performances[0].vsExpected < -3, JSON.stringify(s.performances));
+
+  const res = await api("GET", `/api/stats/player/${ps[0].id}`);
+  const rating = (res.body as { rating: { rating: number; rank: number; of: number; rounds: number } }).rating;
+  assert.equal(rating.rank, 1);
+  assert.equal(rating.of, 4);
+  assert.equal(rating.rounds, 5);
+  // About 6 strokes better than the average of these four, shown pulled in
+  // by the one pretend average round against their five real ones.
+  assert.ok(rating.rating < -4 && rating.rating > -6.5, JSON.stringify(rating));
+});
